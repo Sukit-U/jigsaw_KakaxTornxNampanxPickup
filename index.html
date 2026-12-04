@@ -25,7 +25,7 @@
   .card{background:var(--card);border-radius:16px;padding:22px;box-shadow:0 4px 18px rgba(61,134,198,.12)}
   h2{margin-top:0;color:var(--primary-dark)}
   label.t{display:block;font-weight:600;margin:14px 0 6px}
-  input[type=text],input:not([type]),select{font-family:inherit;font-size:1rem;padding:8px 10px;border:1px solid #c7dbec;border-radius:8px;width:100%}
+  input[type=text],input[type=password],input:not([type]),select{font-family:inherit;font-size:1rem;padding:8px 10px;border:1px solid #c7dbec;border-radius:8px;width:100%}
   .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
   .seg{display:flex;flex-wrap:wrap;gap:8px}
   .seg label{background:#e3eef8;border-radius:10px;padding:8px 12px;cursor:pointer}
@@ -65,6 +65,8 @@
   dialog::backdrop{background:rgba(0,0,0,.35)}
   .small{font-size:.9rem;color:var(--muted)}
   .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+  details.admin-pass{margin-top:16px;padding-top:12px;border-top:1px solid #e3eef8}
+  details.admin-pass summary{cursor:pointer;font-weight:600;color:var(--primary-dark)}
 </style>
 </head>
 <body>
@@ -206,16 +208,40 @@
 <!-- ========== กล่องตั้งค่า Turso ========== -->
 <dialog id="dlgDb">
   <h2>⚙️ เชื่อมต่อฐานข้อมูล Turso</h2>
-  <label class="t">Database URL</label>
-  <input id="dbUrl" placeholder="libsql://ชื่อฐานข้อมูล-ชื่อผู้ใช้.turso.io">
-  <label class="t">Auth Token</label>
-  <input id="dbToken" placeholder="eyJhbGciOi...">
-  <p class="small">ถ้ายังไม่ได้ตั้งค่า เกมจะบันทึกผลไว้ในเบราว์เซอร์เครื่องนี้แทน (โหมด 2 เครื่องต้องใช้ Turso)</p>
-  <p class="msg" id="dbMsg"></p>
-  <div class="btns">
-    <button class="primary" id="btnDbSave">ทดสอบและบันทึก</button>
-    <button id="btnDbClear">ล้างการตั้งค่า</button>
-    <button id="btnDbClose">ปิด</button>
+
+  <div id="dbAuthGate">
+    <p class="small">🔒 เฉพาะผู้ดูแลระบบที่มีสิทธิ์เท่านั้นที่สามารถเพิ่มหรือแก้ไขฐานข้อมูลได้</p>
+    <label class="t">รหัสผ่านผู้ดูแลระบบ</label>
+    <input type="password" id="dbAdminPass" autocomplete="off" placeholder="กรอกรหัสผ่านเพื่อยืนยันสิทธิ์">
+    <p class="msg" id="dbAuthMsg"></p>
+    <div class="btns">
+      <button class="primary" id="btnDbUnlock">ยืนยันสิทธิ์</button>
+      <button id="btnDbAuthClose">ปิด</button>
+    </div>
+  </div>
+
+  <div id="dbConfigForm" hidden>
+    <label class="t">Database URL</label>
+    <input type="password" id="dbUrl" autocomplete="off" placeholder="libsql://ชื่อฐานข้อมูล-ชื่อผู้ใช้.turso.io">
+    <label class="t">Auth Token</label>
+    <input type="password" id="dbToken" autocomplete="off" placeholder="eyJhbGciOi...">
+    <p class="small">ถ้ายังไม่ได้ตั้งค่า เกมจะบันทึกผลไว้ในเบราว์เซอร์เครื่องนี้แทน (โหมด 2 เครื่องต้องใช้ Turso)</p>
+    <p class="msg" id="dbMsg"></p>
+    <div class="btns">
+      <button class="primary" id="btnDbSave">ทดสอบและบันทึก</button>
+      <button id="btnDbClear">ล้างการตั้งค่า</button>
+      <button id="btnDbClose">ปิด</button>
+    </div>
+
+    <details class="admin-pass">
+      <summary>🔑 เปลี่ยนรหัสผ่านผู้ดูแลระบบ</summary>
+      <label class="t">รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)</label>
+      <input type="password" id="dbNewAdminPass" autocomplete="off" placeholder="กรอกรหัสผ่านใหม่">
+      <p class="msg" id="dbPassMsg"></p>
+      <div class="btns">
+        <button id="btnDbSetPass">บันทึกรหัสผ่านใหม่</button>
+      </div>
+    </details>
   </div>
 </dialog>
 
@@ -799,18 +825,64 @@ document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
 });
 $('boardPieces').onchange = loadBoard;
 
-// ----- กล่องตั้งค่าฐานข้อมูล -----
+// ----- กล่องตั้งค่าฐานข้อมูล (ตรวจสอบสิทธิ์ผู้ดูแลระบบ) -----
+let dbUnlocked = false;
+function hashPass(str){
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++){
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+const DEFAULT_ADMIN_HASH = hashPass('admin1234');
+const getAdminHash = () => localStorage.getItem('turso_admin_hash') || DEFAULT_ADMIN_HASH;
+
+function lockDbDialog(){
+  dbUnlocked = false;
+  $('dbAuthGate').hidden = false;
+  $('dbConfigForm').hidden = true;
+  $('dbAdminPass').value = '';
+  $('dbAuthMsg').textContent = '';
+  $('dbUrl').value = '';
+  $('dbToken').value = '';
+  $('dbMsg').textContent = '';
+  $('dbNewAdminPass').value = '';
+  $('dbPassMsg').textContent = '';
+}
+
+function unlockDbDialog(){
+  if (hashPass($('dbAdminPass').value) !== getAdminHash()){
+    $('dbAuthMsg').textContent = '❌ รหัสผ่านไม่ถูกต้อง ไม่มีสิทธิ์เพิ่มหรือแก้ไขฐานข้อมูล';
+    return;
+  }
+  dbUnlocked = true;
+  $('dbAuthGate').hidden = true;
+  $('dbConfigForm').hidden = false;
+  $('dbAdminPass').value = '';
+  $('dbUrl').value = DB.url;
+  $('dbToken').value = DB.token;
+}
+
 $('btnDb').onclick = () => {
-  $('dbUrl').value = DB.url; $('dbToken').value = DB.token; $('dbMsg').textContent = '';
+  lockDbDialog();
   $('dlgDb').showModal();
+  $('dbAdminPass').focus();
 };
+$('btnDbUnlock').onclick = unlockDbDialog;
+$('dbAdminPass').onkeydown = e => { if (e.key === 'Enter') unlockDbDialog(); };
+$('btnDbAuthClose').onclick = () => $('dlgDb').close();
 $('btnDbClose').onclick = () => $('dlgDb').close();
+$('dlgDb').onclose = lockDbDialog;
+
 $('btnDbClear').onclick = () => {
+  if (!dbUnlocked) return;
   DB.url = DB.token = '';
   localStorage.removeItem('turso_url'); localStorage.removeItem('turso_token');
   updateDbStatus(); refreshSetupForm(); $('dlgDb').close();
 };
 $('btnDbSave').onclick = async () => {
+  if (!dbUnlocked) return;
   DB.url = $('dbUrl').value.trim(); DB.token = $('dbToken').value.trim();
   $('dbMsg').style.color = 'var(--muted)'; $('dbMsg').textContent = 'กำลังทดสอบการเชื่อมต่อ...';
   try {
@@ -822,6 +894,19 @@ $('btnDbSave').onclick = async () => {
     $('dbMsg').style.color = 'var(--bad)'; $('dbMsg').textContent = '❌ เชื่อมต่อไม่ได้: ' + e.message;
   }
   updateDbStatus(); refreshSetupForm();
+};
+$('btnDbSetPass').onclick = () => {
+  if (!dbUnlocked) return;
+  const p = $('dbNewAdminPass').value;
+  if (p.length < 4){
+    $('dbPassMsg').style.color = 'var(--bad)';
+    $('dbPassMsg').textContent = '❌ รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร';
+    return;
+  }
+  localStorage.setItem('turso_admin_hash', hashPass(p));
+  $('dbNewAdminPass').value = '';
+  $('dbPassMsg').style.color = 'var(--ok)';
+  $('dbPassMsg').textContent = '✅ เปลี่ยนรหัสผ่านผู้ดูแลระบบแล้ว';
 };
 
 // ----- เริ่มต้นโปรแกรม -----
